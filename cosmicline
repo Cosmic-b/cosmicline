@@ -47,18 +47,20 @@ class MIDICreator:
                 degree = char
                 chord_type = None
                 
+                # Проверяем следующие символы для явного указания типа
                 if i + 1 < len(progression_str):
                     next_char = progression_str[i + 1]
                     if next_char == 'm':
                         chord_type = 'min'
-                        i += 1
+                        i += 1  # пропускаем 'm'
                     elif next_char == 'M':
                         chord_type = 'maj'
-                        i += 1
-                    elif next_char == '7':
+                        i += 1  # пропускаем 'M'
+                    elif next_char == 's':
                         chord_type = '7'
-                        i += 1
+                        i += 1  # пропускаем 's'
                 
+                # Если тип не указан явно, определяем автоматически
                 if chord_type is None:
                     chord_type = self.get_chord_quality(degree, key_is_minor)
                 
@@ -313,9 +315,9 @@ def main():
         print("Usage: cosmicline PROGRESSION [-k KEY] [-r] [-d DURATION] [INVERSION_MODE] [-b]")
         print()
         print("Examples:")
-        print("  cosmicline 1564                    # C-G-Am-F (4 beats each)")
-        print("  cosmicline 1564 -k G              # G-D-Em-C") 
-        print("  cosmicline -r -k Am               # Random progression in Am")
+        print("  cosmicline 1564                    # Random key progression")
+        print("  cosmicline 1564 -k G              # Specific key G major") 
+        print("  cosmicline -r                     # Random progression in random key")
         print("  cosmicline 1451 -d 2              # 2 beats per chord")
         print("  cosmicline 1564 -b                # With bass notes")
         print("  cosmicline 1564 -i -b             # Smart inversions + bass")
@@ -328,6 +330,9 @@ def main():
         print("Bass option:")
         print("  -b, --bass       Add bass notes (one octave lower)")
         print()
+        print("Seventh chords:")
+        print("  Use 's' after degree for seventh chords (e.g., 1s = C7, 5s = G7)")
+        print()
         print("Duration values:")
         print("  1 = quarter note, 2 = half note, 4 = whole note (default)")
         print()
@@ -337,7 +342,7 @@ def main():
         return
 
     progression_str = None
-    key = 'C'
+    key = None  # По умолчанию None - случайная тональность
     random_mode = False
     chord_duration = 4
     inversion_mode = None
@@ -381,12 +386,14 @@ def main():
 
     try:
         if random_mode:
-            progression_str, auto_key = creator.generate_random_progression(
-                key=key if key != 'C' else None
-            )
-            if key == 'C':
-                key = auto_key
+            progression_str, auto_key = creator.generate_random_progression(key=key)
+            key = auto_key
             print(f"Random progression: {progression_str}")
+
+        # Если progression_str есть, но key не указан - генерируем случайную тональность
+        if progression_str and key is None:
+            _, key = creator.generate_random_progression()
+            print(f"Random key: {key}")
 
         if not progression_str:
             print("Please provide a progression or use -r for random")
@@ -437,14 +444,6 @@ def main():
             else:
                 print(f"  {chord_name} ({degree}{chord_type}): notes {', '.join(note_names)}")
         
-        print(f"\nHow to use in Ableton:")
-        print("  1. Open Ableton Live")
-        print("  2. Go to Arrangement View") 
-        print("  3. Press Command+V to paste the MIDI clip")
-        if add_bass:
-            print("  4. Two tracks will be created: chords and bass")
-        print("  5. Double-click the clip to see notes in piano roll")
-
     except ImportError:
         print("Required library not found!")
         print("Please install: pip install midiutil")
