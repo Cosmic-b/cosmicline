@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from midiutil import MIDIFile
+
+class MIDICreator:
+    def __init__(self):
+        self.chord_intervals = {
+            'maj': [0, 4, 7], 
+            'min': [0, 3, 7], 
+            '7': [0, 4, 7, 10],
+            'maj7': [0, 4, 7, 11],
+            'min7': [0, 3, 7, 10]
+        }
+        
+        self.common_progressions = ['1451', '1564', '6415', '1625', '1465']
+        
+        self.key_transpositions = {
+            'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11,
+            'Cm': 0, 'Dm': 2, 'Em': 4, 'Fm': 5, 'Gm': 7, 'Am': 9, 'Bm': 11,
+        }
+        
+        self.major_scale = [0, 2, 4, 5, 7, 9, 11]
+        self.minor_scale = [0, 2, 3, 5, 7, 8, 10]
+
+    def get_chord_quality(self, degree, key_is_minor=False):
+        degree = int(degree) - 1
+        
+        if key_is_minor:
+            chord_types = ['min', 'dim', 'maj', 'min', 'min', 'maj', 'maj']
+        else:
+            chord_types = ['maj', 'min', 'min', 'maj', 'maj', 'min', 'dim']
+        
+        return chord_types[degree] if degree < len(chord_types) else 'maj'
+
+    def parse_progression(self, progression_str, key='C'):
+        chords = []
+        key_is_minor = key.endswith('m')
+        
+        i = 0
+        while i < len(progression_str):
+            char = progression_str[i]
+            if char.isdigit():
+                degree = char
+                chord_type = None
+                
+                if i + 1 < len(progression_str):
+                    next_char = progression_str[i + 1]
+                    if next_char == 'm':
+                        chord_type = 'min'
+                        i += 1
+                    elif next_char == 'M':
+                        chord_type = 'maj'
+                        i += 1
+                    elif next_char == '7':
+                        chord_type = '7'
+                        i += 1
+                
+                if chord_type is None:
+                    chord_type = self.get_chord_quality(degree, key_is_minor)
+                
+                chords.append((degree, chord_type))
+            i += 1
+        
+        return chords
+
+    def get_chord_notes(self, degree, chord_type, key):
+        if key not in self.key_transpositions:
+            key = 'C'
+        
+        base_note = self.key_transpositions[key]
+        degree = int(degree) - 1
+        
+        if key.endswith('m'):
+            scale_degree_note = self.minor_scale[degree % 7]
+        else:
+            scale_degree_note = self.major_scale[degree % 7]
+        
+        octave_offset = 60  # Middle C
+        root_note = base_note + scale_degree_note + octave_offset
+        
+        if chord_type in self.chord_intervals:
+            intervals = self.chord_intervals[chord_type]
+            return [root_note + interval for interval in intervals]
+        else:
+            return [root_note, root_note + 4, root_note + 7]
+
+    def generate_random_progression(self, length=4, key=None):
+        if key is None:
+            major_keys = ['C', 'D', 'E', 'F', 'G', 'A', 'B']
+            minor_keys = [k + 'm' for k in ['C', 'D', 'E', 'F', 'G', 'A', 'B']]
+            key = random.choice(major_keys + minor_keys)
+        
+        progression_str = random.choice(self.common_progressions)
+        return progression_str, key
+
+    def get_chord_name(self, degree, chord_type, key):
+        """Возвращает имя аккорда (например, Am, C, G7)"""
+        if key not in self.key_transpositions:
+            key = 'C'
+        
+        base_note = self.key_transpositions[key]
+        degree = int(degree) - 1
+        
+        # Получаем базовую ноту
+        if key.endswith('m'):
+            scale_degree_note = self.minor_scale[degree % 7]
+        else:
+            scale_degree_note = self.major_scale[degree % 7]
+        
+        root_note_value = base_note + scale_degree_note
+        
+        # Конвертируем номер ноты в имя
+        note_names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+        root_note_name = note_names[root_note_value % 12]
+        
+        # Добавляем тип аккорда
+        if chord_type == 'maj':
+            return root_note_name
+        elif chord_type == 'min':
+            return root_note_name + 'm'
+        elif chord_type == '7':
+            return root_note_name + '7'
+        elif chord_type == 'maj7':
+            return root_note_name + 'maj7'
+        elif chord_type == 'min7':
+            return root_note_name + 'm7'
+        else:
+            return root_note_name + chord_type
+
+    def create_midi_file(self, progression_str, key='C', chord_duration=4):
+        """Создает MIDI файл с указанной длительностью аккордов"""
+        chords = self.parse_progression(progression_str, key)
+        
+        # Создаем имя для трека в том же формате что и файл
+        chord_names = []
+        for degree, chord_type in chords:
+            chord_name = self.get_chord_name(degree, chord_type, key)
+            chord_names.append(chord_name)
+        
+        chords_str = ''.join(chord_names)
+        track_name = f"{key}-{chords_str}-{progression_str}"
+        
+        # Создаем MIDI файл с 1 треком
+        midi = MIDIFile(1)
+        
+        # Добавляем название трека (такое же как имя файла)
+        midi.addTrackName(0, 0, track_name)
+        
+        # Устанавливаем темп
+        midi.addTempo(0, 0, 120)
+        
+        # Добавляем аккорды
+        current_time = 0
+        for i, (degree, chord_type) in enumerate(chords):
+            chord_notes = self.get_chord_notes(degree, chord_type, key)
+            
+            # Добавляем каждую ноту аккорда
+            for note in chord_notes:
+                midi.addNote(
+                    track=0,
+                    channel=0,
+                    pitch=note,
+                    time=current_time,  # текущее время
+                    duration=chord_duration,  # длительность аккорда (4 = целая нота)
+                    volume=100  # velocity
+                )
+            
+            # Переходим к следующему аккорду
+            current_time += chord_duration
+        
+        return midi, chords, track_name
+
+    def copy_file_to_clipboard(self, filepath):
+        """Копирует файл в буфер обмена на macOS"""
+        try:
+            # Команда для копирования файла в буфер обмена на macOS
+            subprocess.run(['osascript', '-e', f'set the clipboard to (POSIX file "{filepath}")'])
+            return True
+        except Exception as e:
+            print(f"❌ Failed to copy file to clipboard: {e}")
+            return False
+
+    def create_and_copy_midi(self, progression_str, key='C', chord_duration=4):
+        """Создает MIDI файл и копирует его в буфер обмена"""
+        # Создаем временную папку
+        temp_dir = tempfile.mkdtemp()
+        
+        # Создаем MIDI файл
+        midi, chords, track_name = self.create_midi_file(progression_str, key, chord_duration)
+        
+        # Создаем имя файла
+        filename = f"{track_name}.mid"
+        filepath = os.path.join(temp_dir, filename)
+        
+        # Сохраняем MIDI файл
+        with open(filepath, "wb") as output_file:
+            midi.writeFile(output_file)
+        
+        # Копируем файл в буфер обмена
+        success = self.copy_file_to_clipboard(filepath)
+        
+        return success, filepath, chords, track_name
+
+def main():
+    if len(sys.argv) < 2:
+        print("🌌 Cosmic Line - MIDI Chord Progression Creator")
+        print("Usage: cosmicline PROGRESSION [-k KEY] [-r] [-d DURATION]")
+        print()
+        print("Examples:")
+        print("  cosmicline 1564                    # C-G-Am-F (4 beats each)")
+        print("  cosmicline 1564 -k G              # G-D-Em-C") 
+        print("  cosmicline -r -k Am               # Random progression in Am")
+        print("  cosmicline 1451 -d 2              # 2 beats per chord")
+        print()
+        print("Duration values:")
+        print("  1 = quarter note, 2 = half note, 4 = whole note (default)")
+        print()
+        print("Keys: C, D, E, F, G, A, B, Cm, Dm, Em, Fm, Gm, Am, Bm")
+        print()
+        print("🎯 MIDI file will be copied to clipboard - ready to paste into Ableton!")
+        return
+
+    progression_str = None
+    key = 'C'
+    random_mode = False
+    chord_duration = 4  # целая нота по умолчанию
+
+    i = 1
+    while i < len(sys.argv):
+        arg = sys.argv[i]
+        if arg == '-k' and i + 1 < len(sys.argv):
+            key = sys.argv[i + 1]
+            i += 2
+        elif arg == '-r':
+            random_mode = True
+            i += 1
+        elif arg == '-d' and i + 1 < len(sys.argv):
+            try:
+                chord_duration = float(sys.argv[i + 1])
+                i += 2
+            except ValueError:
+                print("❌ Duration must be a number (1, 2, 4, etc.)")
+                return
+        elif not arg.startswith('-'):
+            progression_str = arg
+            i += 1
+        else:
+            i += 1
+
+    creator = MIDICreator()
+
+    try:
+        if random_mode:
+            progression_str, auto_key = creator.generate_random_progression(
+                key=key if key != 'C' else None
+            )
+            if key == 'C':
+                key = auto_key
+            print(f"🎲 Random progression: {progression_str}")
+
+        if not progression_str:
+            print("❌ Please provide a progression or use -r for random")
+            return
+
+        # Создаем и копируем MIDI файл
+        print("🎹 Creating MIDI file...")
+        success, filepath, chords, track_name = creator.create_and_copy_midi(
+            progression_str, key, chord_duration
+        )
+        
+        if success:
+            print("✅ MIDI file created and copied to clipboard!")
+            print("🚀 Ready to paste into Ableton with Command+V!")
+        else:
+            print("✅ MIDI file created!")
+            print(f"📁 File: {filepath}")
+            print("💡 Manually drag this file into Ableton")
+
+        # Показываем информацию
+        print(f"\n📝 Name: {track_name}")
+        print(f"🎵 Progression: {progression_str} in {key}")
+        print(f"🎯 Chord duration: {chord_duration} beats")
+        
+        print("🎼 Chords:")
+        for i, (degree, chord_type) in enumerate(chords):
+            chord_notes = creator.get_chord_notes(degree, chord_type, key)
+            chord_name = creator.get_chord_name(degree, chord_type, key)
+            note_names = [f"{note}" for note in chord_notes]
+            print(f"  {chord_name} ({degree}{chord_type}): notes {', '.join(note_names)}")
+        
+        print(f"\n💡 How to use in Ableton:")
+        print("   1. Open Ableton Live")
+        print("   2. Go to Arrangement View")
+        print("   3. Press Command+V to paste the MIDI clip")
+        print("   4. Double-click the clip to see chords in piano roll")
+
+    except ImportError:
+        print("❌ Required library not found!")
+        print("💡 Please install: pip install midiutil")
+    except Exception as e:
+        print(f"❌ Error: {e}")
+
+if __name__ == "__main__":
+    main()
